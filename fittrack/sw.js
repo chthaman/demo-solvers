@@ -1,4 +1,4 @@
-const C = 'fittogether-v2';
+const C = 'fittogether-v4';
 const FILES = ['./', './index.html', './app.js', './foods.js', './style.css', './manifest.json', './icon.svg', './chart.umd.min.js'];
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())));
