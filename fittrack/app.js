@@ -8,20 +8,23 @@ const COLORS = ['#22c55e', '#f472b6'];
 function defaultData() {
   return {
     profiles: [
-      { id: 'p1', name: 'Me', sex: 'male', age: 35, heightCm: 172, startWeight: 80, targetWeight: 72, goalKcal: 0, stepGoal: 8000 },
+      { id: 'p1', name: 'Husband', sex: 'male', age: 35, heightCm: 172, startWeight: 80, targetWeight: 72, goalKcal: 0, stepGoal: 8000 },
       { id: 'p2', name: 'Wife', sex: 'female', age: 32, heightCm: 160, startWeight: 66, targetWeight: 58, goalKcal: 0, stepGoal: 8000 },
     ],
     current: 'p1',
     logs: { p1: {}, p2: {} },      // logs[pid][yyyy-mm-dd] = {foods:[], ex:[], steps:0}
     weights: { p1: [], p2: [] },   // [{date, kg}]
     myFoods: [],                   // [[name, unit, kcal, protein]]
-    gemini: { key: '', model: 'gemini-2.5-flash' },
+    gemini: { key: '', model: 'gemini-flash-latest' },
     lastWeighPrompt: '',
   };
 }
 let D;
 try { D = JSON.parse(localStorage.getItem(KEY)) || defaultData(); } catch { D = defaultData(); }
 D = Object.assign(defaultData(), D);
+// one-time updates for data saved by older versions
+if (D.profiles[0].name === 'Me') D.profiles[0].name = 'Husband';
+if (D.gemini.model === 'gemini-2.5-flash') D.gemini.model = 'gemini-flash-latest';
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(D)); } catch (e) { toast('Could not save: ' + e.message); } };
 
 const $ = s => document.querySelector(s);
@@ -114,7 +117,7 @@ views.today = () => {
   return `
   <div class="card"><div class="ringwrap">
     ${ring(t.net / goal, COLORS[D.profiles.indexOf(p)], Math.abs(left), left >= 0 ? 'kcal left' : 'kcal over')}
-    <div><div class="mute">Goal ${goal} kcal</div>
+    <div><button class="chip" onclick="goalSheet()">🎯 Goal ${goal} kcal ✏️</button>
       <div>🍛 Eaten <b>${t.eaten}</b></div><div>🔥 Burned <b>${t.burned}</b></div>
       <div>💪 Protein <b>${t.protein}g</b></div>
       ${streak ? `<div class="mute" style="margin-top:6px">🔥 ${streak}-day logging streak</div>` : ''}</div>
@@ -361,10 +364,10 @@ views.settings = () => {
     <label>Starting weight (kg)</label><input data-f="startWeight" data-i="${i}" type="number" step="0.1" value="${p.startWeight}">
     <label>Target weight (kg)</label><input data-f="targetWeight" data-i="${i}" type="number" step="0.1" value="${p.targetWeight}">
     <label>Daily step goal</label><input data-f="stepGoal" data-i="${i}" type="number" value="${p.stepGoal}">
-    <label>Daily calorie goal (0 = automatic, now ${goalKcal(p)} kcal)</label><input data-f="goalKcal" data-i="${i}" type="number" value="${p.goalKcal}">
+    <label>Daily calorie target (0 = automatic, now ${goalKcal(p)} kcal)</label><input data-f="goalKcal" data-i="${i}" type="number" value="${p.goalKcal}">
   </div>`).join('')}
   <div class="card"><h3>📷 Photo scan (optional, free)</h3>
-    <div class="mute">Get a free API key at aistudio.google.com → "Get API key". It is stored only on this phone. The free tier is plenty for a few photos a day. Note: on the free tier Google may use requests to improve its products.</div>
+    <div class="mute">Get a free API key at aistudio.google.com/apikey → "Create API key". Leave the model as gemini-flash-latest. It is stored only on this phone. The free tier is plenty for a few photos a day. Note: on the free tier Google may use requests to improve its products.</div>
     <label>Gemini API key</label><input id="gk" value="${esc(D.gemini.key)}" placeholder="AIza…" autocomplete="off">
     <label>Model</label><input id="gm" value="${esc(D.gemini.model)}">
     <button class="btn sec" id="gs">Save key</button></div>
@@ -388,7 +391,7 @@ function bindSettings() {
     p[f] = (f === 'name' || f === 'sex') ? el.value : (+el.value || 0);
     save(); renderHeader(); toast('Saved');
   });
-  const gs = $('#gs'); if (gs) gs.onclick = () => { D.gemini.key = $('#gk').value.trim(); D.gemini.model = $('#gm').value.trim() || 'gemini-2.5-flash'; save(); toast('Saved'); };
+  const gs = $('#gs'); if (gs) gs.onclick = () => { D.gemini.key = $('#gk').value.trim(); D.gemini.model = $('#gm').value.trim() || 'gemini-flash-latest'; save(); toast('Saved'); };
 }
 window.exportData = () => {
   const blob = new Blob([JSON.stringify(D, null, 1)], { type: 'application/json' });
@@ -398,6 +401,23 @@ window.importData = inp => {
   const r = new FileReader();
   r.onload = () => { try { const x = JSON.parse(r.result); if (!x.profiles) throw 0; D = Object.assign(defaultData(), x); save(); toast('Imported'); render(); } catch { toast('Not a valid backup file'); } };
   r.readAsText(inp.files[0]);
+};
+
+window.goalSheet = () => {
+  const p = prof(), auto = (p.goalKcal = p.goalKcal || 0, goalKcal({ ...p, goalKcal: 0 }));
+  openSheet(`<h2>Targets for ${esc(p.name)}</h2>
+    <label>Daily calorie target (kcal)</label><input id="gc" type="number" inputmode="numeric" value="${goalKcal(p)}">
+    <div class="chips">${[1200, 1400, 1500, 1600, 1800, 2000].map(n => `<button class="chip" onclick="$('#gc').value=${n}">${n}</button>`).join('')}
+      <button class="chip" onclick="$('#gc').value=0">Automatic (${auto})</button></div>
+    <div class="mute">Automatic = your body's needs minus 500 kcal, about 0.5 kg loss per week.</div>
+    <label style="margin-top:10px;display:block">Target weight (kg)</label><input id="gt" type="number" step="0.1" inputmode="decimal" value="${p.targetWeight}">
+    <label>Daily step goal</label><input id="gs2" type="number" inputmode="numeric" value="${p.stepGoal}">
+    <button class="btn" id="gsv">Save</button><button class="btn sec" onclick="closeSheet()">Cancel</button>`);
+  $('#gsv').onclick = () => {
+    const k = Math.max(0, +$('#gc').value || 0);
+    p.goalKcal = k === auto ? 0 : k; p.targetWeight = +$('#gt').value || p.targetWeight; p.stepGoal = +$('#gs2').value || p.stepGoal;
+    save(); toast('Targets saved'); closeSheet();
+  };
 };
 
 // ---------- photo scan with Gemini ----------
