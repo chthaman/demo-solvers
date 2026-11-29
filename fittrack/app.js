@@ -411,7 +411,11 @@ window.scanPhoto = () => {
     $('#prev').src = URL.createObjectURL(file); $('#prev').style.display = 'block';
     $('#scanOut').innerHTML = '<p class="mute">Looking at your food…</p>';
     try { showScan(await geminiScan(await shrink(file))); }
-    catch (err) { $('#scanOut').innerHTML = `<p style="color:var(--red)">${esc(err.message)}</p>`; }
+    catch (err) {
+      const quota = /quota|exhausted|429|rate/i.test(err.message);
+      $('#scanOut').innerHTML = `<p style="color:var(--red)">${quota ? 'Free Gemini limit reached for now. Please log this meal by hand.' : esc(err.message)}</p>
+        <button class="btn" onclick="foodSearch()">Log manually instead</button>`;
+    }
   };
 };
 function shrink(file) {
@@ -434,7 +438,7 @@ async function geminiScan(b64) {
       generationConfig: { responseMimeType: 'application/json', temperature: 0.2 } }),
   });
   const j = await r.json();
-  if (!r.ok) throw new Error('Gemini error: ' + (j.error?.message || r.status));
+  if (!r.ok) throw new Error('Gemini error ' + r.status + ': ' + (j.error?.message || ''));
   const txt = j.candidates?.[0]?.content?.parts?.map(p => p.text).join('') || '';
   const items = JSON.parse(txt.replace(/^```json|```$/g, '').trim()).items || [];
   if (!items.length) throw new Error('No food found in the photo. Try another angle.');
