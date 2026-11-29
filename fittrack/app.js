@@ -14,7 +14,7 @@ function defaultData() {
     current: 'p1',
     logs: { p1: {}, p2: {} },      // logs[pid][yyyy-mm-dd] = {foods:[], ex:[], steps:0}
     weights: { p1: [], p2: [] },   // [{date, kg}]
-    myFoods: [],                   // [[name, unit, kcal, protein]]
+    myFoods: [],                   // same columns as FOODS in foods.js
     gemini: { key: '', model: 'gemini-flash-latest' },
     lastWeighPrompt: '',
   };
@@ -62,10 +62,60 @@ const sum = (a, f) => a.reduce((s, x) => s + (f(x) || 0), 0);
 function dayTotals(pid, date) {
   const L = peek(pid, date);
   const eaten = Math.round(sum(L.foods, f => f.kcal * f.qty));
-  const protein = Math.round(sum(L.foods, f => (f.protein || 0) * f.qty));
+  const n = {};
+  NUTR_KEYS.forEach(k => n[k] = Math.round(sum(L.foods, f => (f[k] || 0) * f.qty)));
+  n.goodFat = Math.max(0, n.fat - n.satFat);
   const exK = Math.round(sum(L.ex, e => e.kcal));
   const stK = stepKcal(L.steps || 0, pid);
-  return { eaten, protein, exK, stK, burned: exK + stK, steps: L.steps || 0, net: eaten - exK - stK };
+  return { eaten, ...n, exK, stK, burned: exK + stK, steps: L.steps || 0, net: eaten - exK - stK };
+}
+
+// ---------- nutrients ----------
+const NUTR_KEYS = ['protein', 'carbs', 'fat', 'satFat', 'fiber', 'sugar'];
+// type: 'min' = try to reach it, 'max' = stay under it
+const NUTR = [
+  { k: 'protein', label: 'Protein', icon: '💪', type: 'min' },
+  { k: 'fiber', label: 'Fiber', icon: '🥦', type: 'min' },
+  { k: 'carbs', label: 'Carbs', icon: '🍚', type: 'max' },
+  { k: 'sugar', label: 'Sugar', icon: '🍬', type: 'max' },
+  { k: 'fat', label: 'Total fat', icon: '🫒', type: 'max' },
+  { k: 'goodFat', label: 'Good fats (unsaturated)', icon: '🥜', type: 'info' },
+  { k: 'satFat', label: 'Saturated fat (bad fat)', icon: '🧈', type: 'max' },
+];
+// Recommended daily targets, tuned for weight loss with prediabetes:
+// protein 1.2 g per kg of target weight (keeps muscle while losing fat),
+// carbs about 40% of calories, saturated fat under 7%, fiber 14 g per 1000 kcal (at least 25-30 g),
+// sugar under 10% of calories, fat fills the remaining calories.
+function recTargets(p) {
+  const kcal = goalKcal(p);
+  const protein = Math.round(Math.min(1.2 * p.targetWeight, kcal * 0.3 / 4));
+  const carbs = Math.round(kcal * 0.40 / 4);
+  const fat = Math.round(Math.max(kcal * 0.25, kcal - protein * 4 - carbs * 4) / 9);
+  return {
+    protein, carbs, fat,
+    satFat: Math.round(kcal * 0.07 / 9),
+    goodFat: fat - Math.round(kcal * 0.07 / 9),
+    fiber: Math.round(Math.max(p.sex === 'male' ? 30 : 25, kcal / 1000 * 14)),
+    sugar: Math.round(kcal * 0.10 / 4),
+  };
+}
+function targets(p = prof()) {
+  const t = recTargets(p), o = p.macros || {};
+  Object.keys(o).forEach(k => { if (o[k] > 0) t[k] = o[k]; });
+  return t;
+}
+const toFood = (a, mine) => ({ name: a[0], unit: a[1], kcal: a[2], protein: a[3] || 0, carbs: a[4] || 0, fat: a[5] || 0,
+  satFat: a[6] || 0, fiber: a[7] || 0, sugar: a[8] || 0, mine });
+function nutrBars(t, tg) {
+  return NUTR.map(n => {
+    const v = t[n.k], g = tg[n.k], pct = g ? v / g : 0;
+    const over = n.type === 'max' && pct > 1, done = n.type === 'min' && pct >= 1;
+    const col = over ? 'var(--red)' : done ? 'var(--green)' : n.type === 'max' ? 'var(--orange)' : n.type === 'info' ? 'var(--blue)' : 'var(--blue)';
+    const word = n.type === 'min' ? 'aim' : n.type === 'max' ? 'under' : 'about';
+    return `<div style="margin:6px 0"><div style="display:flex;justify-content:space-between;font-size:14px"><span>${n.icon} ${n.label}</span>
+      <span><b>${v}g</b> <span class="mute">/ ${word} ${g}g ${over ? '⚠️' : done ? '✅' : ''}</span></span></div>
+      <div class="bar" style="height:7px"><i style="width:${Math.min(100, pct * 100)}%;background:${col}"></i></div></div>`;
+  }).join('');
 }
 
 const EXERCISES = [ // [name, MET]
@@ -119,9 +169,12 @@ views.today = () => {
     ${ring(t.net / goal, COLORS[D.profiles.indexOf(p)], Math.abs(left), left >= 0 ? 'kcal left' : 'kcal over')}
     <div><button class="chip" onclick="goalSheet()">🎯 Goal ${goal} kcal ✏️</button>
       <div>🍛 Eaten <b>${t.eaten}</b></div><div>🔥 Burned <b>${t.burned}</b></div>
-      <div>💪 Protein <b>${t.protein}g</b></div>
+      <div>💪 Protein <b>${t.protein}g</b> · 🥦 Fiber <b>${t.fiber}g</b></div>
       ${streak ? `<div class="mute" style="margin-top:6px">🔥 ${streak}-day logging streak</div>` : ''}</div>
   </div></div>
+  <div class="card"><h3 style="display:flex;justify-content:space-between">Nutrition <button class="chip" onclick="macroSheet()">🎯 Targets ✏️</button></h3>
+    ${nutrBars(t, targets(p))}
+    <div class="mute">Green ✅ = reached. Orange bars are limits: stay under them. ⚠️ = over the limit.</div></div>
   <div class="card"><h3>👣 Steps</h3>
     <div style="display:flex;justify-content:space-between;align-items:end"><span class="big">${t.steps.toLocaleString()}</span><span class="mute">of ${p.stepGoal.toLocaleString()} · ${t.stK} kcal</span></div>
     <div class="bar"><i style="width:${Math.min(100, t.steps / p.stepGoal * 100)}%"></i></div>
@@ -163,7 +216,8 @@ views.food = () => {
   return `
   <div class="btns"><button class="btn" onclick="foodSearch()">+ Add food</button>
     <button class="btn sec" onclick="${D.gemini.key ? 'scanPhoto()' : "toast('Add a free Gemini key in Settings to scan photos')"}">📷 Scan photo</button></div>
-  <div class="card" style="margin-top:12px"><h3>${esc(prof().name)}'s food · ${t.eaten} kcal · ${t.protein}g protein</h3>
+  <div class="card" style="margin-top:12px"><h3>${esc(prof().name)}'s food · ${t.eaten} kcal</h3>
+  <div class="mute" style="margin-bottom:6px">P ${t.protein}g · C ${t.carbs}g · F ${t.fat}g (sat ${t.satFat}g) · Fiber ${t.fiber}g · Sugar ${t.sugar}g</div>
   ${L.foods.map((f, i) => `<div class="row"><div>${esc(f.name)}<div class="meta">${f.qty} × ${esc(f.unit)} · ${f.time || ''}</div></div>
      <div style="display:flex;align-items:center;gap:4px"><b>${Math.round(f.kcal * f.qty)}</b>
      <button class="x" title="Share with ${esc(other().name)}" onclick="shareFood(${i})">👫</button>
@@ -188,7 +242,7 @@ window.shareFood = i => { const f = log().foods[i]; addFood({ ...f }, other().id
 const timeNow = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 function addFood(f, pid = D.current) { log(pid).foods.push(f); save(); }
 
-const allFoods = () => [...D.myFoods.map(f => [...f, true]), ...FOODS];
+const allFoods = () => [...D.myFoods.map(f => toFood(f, true)), ...FOODS.map(f => toFood(f))];
 window.foodSearch = () => {
   openSheet(`<h2>Add food</h2><input id="q" placeholder="Search: dosa, idli, oats, protein…" autocomplete="off">
     <div class="results" id="res"></div>
@@ -196,28 +250,28 @@ window.foodSearch = () => {
     <button class="btn sec" onclick="closeSheet()">Done</button>`);
   const show = () => {
     const q = $('#q').value.trim().toLowerCase();
-    const list = allFoods().filter(f => !q || f[0].toLowerCase().includes(q)).slice(0, 40);
+    const list = allFoods().filter(f => !q || f.name.toLowerCase().includes(q)).slice(0, 40);
     window._list = list;
-    $('#res').innerHTML = list.map((f, i) => `<div class="row" onclick="pickFood(${i})"><div>${esc(f[0])}${f[4] === true ? ' ⭐' : ''}<div class="meta">${esc(f[1])} · ${f[3] || 0}g protein</div></div><b>${f[2]}</b></div>`).join('') || '<div class="mute">No match. Create your own below.</div>';
+    $('#res').innerHTML = list.map((f, i) => `<div class="row" onclick="pickFood(${i})"><div>${esc(f.name)}${f.mine ? ' ⭐' : ''}<div class="meta">${esc(f.unit)} · P ${f.protein} · C ${f.carbs} · F ${f.fat} · Fib ${f.fiber}</div></div><b>${f.kcal}</b></div>`).join('') || '<div class="mute">No match. Create your own below.</div>';
   };
   $('#q').oninput = show; show();
 };
 window.pickFood = i => {
   const f = window._list[i];
-  openSheet(`<h2>${esc(f[0])}</h2><div class="mute">${f[2]} kcal · ${f[3] || 0}g protein per ${esc(f[1])}</div>
+  openSheet(`<h2>${esc(f.name)}</h2><div class="mute">Per ${esc(f.unit)}: ${f.kcal} kcal · Protein ${f.protein}g · Carbs ${f.carbs}g · Fat ${f.fat}g (saturated ${f.satFat}g) · Fiber ${f.fiber}g · Sugar ${f.sugar}g</div>
     <label>How many?</label>
     <div class="qty"><button onclick="bump(-0.5)">−</button><input id="qty" type="number" step="0.5" value="1" inputmode="decimal"><button onclick="bump(0.5)">+</button></div>
     <div class="chips">${[0.5, 1, 1.5, 2, 3].map(n => `<button class="chip" onclick="$('#qty').value=${n};upd()">${n}</button>`).join('')}</div>
     <div class="big" id="tot"></div>
     <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="both" style="width:auto;margin:0"> Also add to ${esc(other().name)}'s log</label>
     <button class="btn" id="addBtn">Add</button><button class="btn sec" onclick="foodSearch()">Back</button>`);
-  window.upd = () => { $('#tot').textContent = Math.round(f[2] * (+$('#qty').value || 0)) + ' kcal'; };
+  window.upd = () => { $('#tot').textContent = Math.round(f.kcal * (+$('#qty').value || 0)) + ' kcal'; };
   window.bump = n => { $('#qty').value = Math.max(0.5, (+$('#qty').value || 0) + n); upd(); };
   $('#qty').oninput = upd; upd();
   $('#addBtn').onclick = () => {
-    const item = { name: f[0], unit: f[1], kcal: f[2], protein: f[3] || 0, qty: +$('#qty').value || 1, time: timeNow() };
+    const item = { ...f, qty: +$('#qty').value || 1, time: timeNow() }; delete item.mine;
     addFood(item); if ($('#both').checked) addFood({ ...item }, other().id);
-    toast('Added ' + f[0]); foodSearch();
+    toast('Added ' + f.name); foodSearch();
   };
 };
 window.customFood = (pre = {}) => {
@@ -225,14 +279,17 @@ window.customFood = (pre = {}) => {
     <label>Name</label><input id="cn" value="${esc(pre.name || '')}" placeholder="e.g. Amma's chicken curry">
     <label>Portion / unit</label><input id="cu" value="${esc(pre.unit || '')}" placeholder="e.g. bowl, piece, 100g">
     <label>Calories per portion</label><input id="ck" type="number" inputmode="numeric" value="${pre.kcal || ''}">
-    <label>Protein (g) per portion</label><input id="cp" type="number" inputmode="decimal" value="${pre.protein || ''}">
+    <div class="mute">Grams per portion (check the pack label; leave blank if unknown)</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 8px">
+    ${[['cp', 'Protein'], ['cc', 'Carbs'], ['cf', 'Total fat'], ['csf', 'Saturated fat'], ['cfi', 'Fiber'], ['csu', 'Sugar']].map(([id, l]) =>
+      `<div><label>${l}</label><input id="${id}" type="number" inputmode="decimal"></div>`).join('')}</div>
     <button class="btn" id="cs">Save & add 1 portion</button><button class="btn sec" onclick="foodSearch()">Back</button>`);
   $('#cs').onclick = () => {
     const n = $('#cn').value.trim(), k = +$('#ck').value;
     if (!n || !k) return toast('Name and calories are needed');
-    const f = [n, $('#cu').value.trim() || 'portion', k, +$('#cp').value || 0];
+    const f = [n, $('#cu').value.trim() || 'portion', k, ...['cp', 'cc', 'cf', 'csf', 'cfi', 'csu'].map(id => +$('#' + id).value || 0)];
     D.myFoods = D.myFoods.filter(x => x[0] !== n); D.myFoods.unshift(f);
-    addFood({ name: f[0], unit: f[1], kcal: f[2], protein: f[3], qty: 1, time: timeNow() });
+    const item = { ...toFood(f), qty: 1, time: timeNow() }; delete item.mine; addFood(item);
     toast('Saved ' + n); foodSearch();
   };
 };
@@ -295,6 +352,7 @@ views.progress = () => {
   <div class="card"><h3>⚖️ Weight trend</h3><canvas id="cW" height="220"></canvas></div>
   <div class="card"><h3>🍛 Net calories, last 14 days</h3><canvas id="cK" height="220"></canvas><div class="mute">Dashed line is the goal. Below it means on track.</div></div>
   <div class="card"><h3>👣 Steps, last 14 days</h3><canvas id="cS" height="200"></canvas></div>
+  <div class="card"><h3>🥗 ${esc(prof().name)}'s nutrition, 7-day average</h3>${weekAvg()}</div>
   <div class="card"><h3>🏅 Badges</h3>${badges()}</div>
   <div class="card"><h3>Weigh-in history (${esc(prof().name)})</h3>
     ${[...(D.weights[D.current] || [])].sort((a, b) => b.date.localeCompare(a.date)).map(w => `<div class="row"><span>${w.date}</span><span><b>${w.kg} kg</b> <button class="x" onclick="delW('${w.date}')">✕</button></span></div>`).join('') || '<div class="mute">No weigh-ins yet</div>'}</div>`;
@@ -313,6 +371,12 @@ window.weightSheet = () => {
   };
 };
 
+function weekAvg() {
+  const p = prof(), days = lastNDays(7).filter(d => peek(p.id, d).foods.length);
+  if (!days.length) return '<div class="mute">Log some meals to see your weekly averages.</div>';
+  const avg = {}; ['eaten', ...NUTR_KEYS, 'goodFat'].forEach(k => avg[k] = Math.round(sum(days, d => dayTotals(p.id, d)[k]) / days.length));
+  return `<div class="mute">Based on ${days.length} logged day(s) · average ${avg.eaten} kcal/day</div>${nutrBars(avg, targets(p))}`;
+}
 function lastNDays(n) { const out = []; const d = new Date(); for (let i = n - 1; i >= 0; i--) { const x = new Date(d); x.setDate(d.getDate() - i); out.push(iso(x)); } return out; }
 
 function badges() {
@@ -420,6 +484,26 @@ window.goalSheet = () => {
   };
 };
 
+window.macroSheet = () => {
+  const p = prof(), rec = recTargets(p), o = p.macros || {};
+  openSheet(`<h2>Nutrition targets: ${esc(p.name)}</h2>
+    <div class="mute" style="line-height:1.5">Recommended from ${esc(p.name)}'s calorie target (${goalKcal(p)} kcal), target weight (${p.targetWeight} kg), height, age and sex.
+    Tuned for losing weight with prediabetes:<br>
+    • <b>Protein</b> 1.2 g per kg of target weight, so you lose fat and not muscle.<br>
+    • <b>Carbs</b> about 40% of calories. Prefer millets, ragi, dal and vegetables over white rice and maida.<br>
+    • <b>Fiber</b> 25 to 30 g or more. Slows the sugar spike after meals.<br>
+    • <b>Sugar</b> under 10% of calories (includes sweets, juice, sweet coffee and tea).<br>
+    • <b>Saturated fat</b> under 7% (ghee, butter, coconut oil, cream, fried snacks).<br>
+    • <b>Good fats</b>: most of your fat should come from nuts, seeds, groundnut/mustard/olive oil and fish.<br>
+    Leave a box empty to use the recommendation.</div>
+    ${NUTR.filter(n => n.k !== 'goodFat').map(n => `<label>${n.icon} ${n.label} (g) · recommended ${rec[n.k]}</label>
+      <input data-m="${n.k}" type="number" inputmode="numeric" value="${o[n.k] || ''}" placeholder="${rec[n.k]}">`).join('')}
+    <button class="btn" id="msv">Save</button><button class="btn sec" id="mrs">Use all recommendations</button>
+    <div class="mute">Check with your doctor or a dietitian, especially for carbs with prediabetes.</div>`);
+  $('#msv').onclick = () => { p.macros = {}; document.querySelectorAll('[data-m]').forEach(el => { if (+el.value > 0) p.macros[el.dataset.m] = +el.value; }); save(); toast('Targets saved'); closeSheet(); };
+  $('#mrs').onclick = () => { p.macros = {}; save(); toast('Using recommendations'); closeSheet(); };
+};
+
 // ---------- photo scan with Gemini ----------
 window.scanPhoto = () => {
   openSheet(`<h2>📷 Scan your plate</h2><div class="mute">Take a clear photo from above. Results are estimates, so adjust before adding.</div>
@@ -451,7 +535,7 @@ function shrink(file) {
   });
 }
 async function geminiScan(b64) {
-  const prompt = `You are a nutrition assistant for a family in Bangalore, India. Identify each food item in this photo and estimate the portion and calories. Use typical South Indian / Indian home or restaurant portions. Respond ONLY with JSON: {"items":[{"name":string,"portion":string,"kcal":number,"protein_g":number}]}`;
+  const prompt = `You are a nutrition assistant for a family in Bangalore, India. Identify each food item in this photo and estimate the portion and calories. Use typical South Indian / Indian home or restaurant portions. Respond ONLY with JSON: {"items":[{"name":string,"portion":string,"kcal":number,"protein_g":number,"carbs_g":number,"fat_g":number,"sat_fat_g":number,"fiber_g":number,"sugar_g":number}]}`;
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(D.gemini.model)}:generateContent?key=${encodeURIComponent(D.gemini.key)}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: b64 } }] }],
@@ -468,13 +552,17 @@ function showScan(items) {
   window._scan = items;
   $('#scanOut').innerHTML = `<h3 style="margin-top:12px">Found:</h3>` + items.map((it, i) => `
     <div class="card" style="background:#0b1222"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" checked data-s="${i}" style="width:auto;margin:0"><b>${esc(it.name)}</b></label>
-    <div class="mute">${esc(it.portion || '')}</div><label>Calories</label><input type="number" data-k="${i}" value="${Math.round(it.kcal || 0)}"></div>`).join('') +
+    <div class="mute">${esc(it.portion || '')} · P ${Math.round(it.protein_g || 0)} · C ${Math.round(it.carbs_g || 0)} · F ${Math.round(it.fat_g || 0)} · Fib ${Math.round(it.fiber_g || 0)}</div><label>Calories</label><input type="number" data-k="${i}" value="${Math.round(it.kcal || 0)}"></div>`).join('') +
     `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="sboth" style="width:auto;margin:0"> Also add to ${esc(other().name)}'s log</label>
     <button class="btn" id="sAdd">Add selected</button>`;
   $('#sAdd').onclick = () => {
     window._scan.forEach((it, i) => {
       if (!document.querySelector(`[data-s="${i}"]`).checked) return;
-      const f = { name: it.name, unit: it.portion || 'portion', kcal: +document.querySelector(`[data-k="${i}"]`).value || 0, protein: Math.round(it.protein_g || 0), qty: 1, time: timeNow() };
+      const f = { name: it.name, unit: it.portion || 'portion', kcal: +document.querySelector(`[data-k="${i}"]`).value || 0,
+        protein: Math.round(it.protein_g || 0), carbs: Math.round(it.carbs_g || 0), fat: Math.round(it.fat_g || 0),
+        satFat: Math.round(it.sat_fat_g || 0), fiber: Math.round(it.fiber_g || 0), sugar: Math.round(it.sugar_g || 0), qty: 1, time: timeNow() };
+      // keep nutrients in proportion if calories were edited
+      const k0 = it.kcal || f.kcal; if (k0 && f.kcal !== k0) NUTR_KEYS.forEach(k => f[k] = Math.round(f[k] * f.kcal / k0));
       addFood(f); if ($('#sboth').checked) addFood({ ...f }, other().id);
     });
     toast('Added'); closeSheet();
