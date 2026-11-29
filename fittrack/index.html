@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0f172a">
+<title>FitTogether</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script src="chart.umd.min.js"></script>
+</head>
+<body>
+<header>
+  <div id="who"></div>
+  <div class="datebar"><button id="prevDay">‹</button><span id="dateLabel"></span><button id="nextDay">›</button></div>
+</header>
+<main id="view"></main>
+<nav>
+  <button data-tab="today" class="on">🏠<span>Today</span></button>
+  <button data-tab="food">🍛<span>Food</span></button>
+  <button data-tab="move">🏃<span>Move</span></button>
+  <button data-tab="progress">📈<span>Progress</span></button>
+  <button data-tab="settings">⚙️<span>Settings</span></button>
+</nav>
+<div id="modal" class="hidden"><div class="sheet" id="sheet"></div></div>
+<div id="toast" class="hidden"></div>
+<script src="foods.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
