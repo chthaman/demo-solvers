@@ -127,7 +127,7 @@ const EXERCISES = [ // [name, MET]
 
 // ---------- UI helpers ----------
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.add('hidden'), 2200); }
-function openSheet(html) { $('#sheet').innerHTML = html; $('#modal').classList.remove('hidden'); }
+function openSheet(html, full) { $('#sheet').innerHTML = html; $('#modal').classList.toggle('full', !!full); $('#modal').classList.remove('hidden'); $('#sheet').scrollTop = 0; }
 function closeSheet() { $('#modal').classList.add('hidden'); render(); }
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeSheet(); });
 
@@ -244,10 +244,11 @@ function addFood(f, pid = D.current) { log(pid).foods.push(f); save(); }
 
 const allFoods = () => [...D.myFoods.map(f => toFood(f, true)), ...FOODS.map(f => toFood(f))];
 window.foodSearch = () => {
-  openSheet(`<h2>Add food</h2><input id="q" placeholder="Search: dosa, idli, oats, protein…" autocomplete="off">
-    <div class="results" id="res"></div>
-    <button class="btn sec" onclick="customFood()">+ Create my own food</button>
-    <button class="btn sec" onclick="closeSheet()">Done</button>`);
+  openSheet(`<div class="searchtop"><div style="display:flex;gap:8px;align-items:center">
+      <input id="q" type="search" placeholder="Search: dosa, dates, almonds, oats…" autocomplete="off" style="margin:0">
+      <button class="chip" style="padding:10px 12px" onclick="closeSheet()">Done</button></div>
+      <button class="chip" style="margin-top:8px" onclick="customFood()">+ Create my own food</button></div>
+    <div class="results" id="res"></div>`, true);
   const show = () => {
     const q = $('#q').value.trim().toLowerCase();
     const list = allFoods().filter(f => !q || f.name.toLowerCase().includes(q)).slice(0, 40);
@@ -258,15 +259,17 @@ window.foodSearch = () => {
 };
 window.pickFood = i => {
   const f = window._list[i];
+  const small = /piece|half|^\d+g$|tbsp/.test(f.unit) && f.kcal < 70; // counted foods like almonds, dates
   openSheet(`<h2>${esc(f.name)}</h2><div class="mute">Per ${esc(f.unit)}: ${f.kcal} kcal · Protein ${f.protein}g · Carbs ${f.carbs}g · Fat ${f.fat}g (saturated ${f.satFat}g) · Fiber ${f.fiber}g · Sugar ${f.sugar}g</div>
     <label>How many?</label>
-    <div class="qty"><button onclick="bump(-0.5)">−</button><input id="qty" type="number" step="0.5" value="1" inputmode="decimal"><button onclick="bump(0.5)">+</button></div>
-    <div class="chips">${[0.5, 1, 1.5, 2, 3].map(n => `<button class="chip" onclick="$('#qty').value=${n};upd()">${n}</button>`).join('')}</div>
-    <div class="big" id="tot"></div>
+    <div class="qty"><button onclick="bump(-1)">−</button><input id="qty" type="number" step="${small ? 1 : 0.5}" value="1" inputmode="decimal"><button onclick="bump(1)">+</button></div>
+    <div class="chips">${(small ? [1, 2, 3, 5, 8, 10, 15, 20] : [0.5, 1, 1.5, 2, 3]).map(n => `<button class="chip" onclick="$('#qty').value=${n};upd()">${n}</button>`).join('')}</div>
+    <div class="mute">Type any amount${small ? ', e.g. 7 for 7 ' + esc(f.unit) + 's' : ''}.</div>
+    <div id="tot" style="font-size:22px;font-weight:700;margin-top:6px"></div>
     <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="both" style="width:auto;margin:0"> Also add to ${esc(other().name)}'s log</label>
-    <button class="btn" id="addBtn">Add</button><button class="btn sec" onclick="foodSearch()">Back</button>`);
-  window.upd = () => { $('#tot').textContent = Math.round(f.kcal * (+$('#qty').value || 0)) + ' kcal'; };
-  window.bump = n => { $('#qty').value = Math.max(0.5, (+$('#qty').value || 0) + n); upd(); };
+    <div class="btns"><button class="btn sec" onclick="foodSearch()">Back</button><button class="btn" id="addBtn">Add</button></div>`, true);
+  window.upd = () => { const q = +$('#qty').value || 0; $('#tot').textContent = `${Math.round(f.kcal * q)} kcal · ${Math.round(f.protein * q * 10) / 10}g protein`; };
+  window.bump = n => { const step = small ? n : n / 2; $('#qty').value = Math.max(small ? 1 : 0.5, (+$('#qty').value || 0) + step); upd(); };
   $('#qty').oninput = upd; upd();
   $('#addBtn').onclick = () => {
     const item = { ...f, qty: +$('#qty').value || 1, time: timeNow() }; delete item.mine;
