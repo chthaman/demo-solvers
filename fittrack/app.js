@@ -251,7 +251,8 @@ window.foodSearch = () => {
     <div class="results" id="res"></div>`, true);
   const show = () => {
     const q = $('#q').value.trim().toLowerCase();
-    const list = allFoods().filter(f => !q || f.name.toLowerCase().includes(q)).slice(0, 40);
+    const words = q.split(/\s+/).filter(Boolean);
+    const list = allFoods().filter(f => { const n = (f.name + ' ' + f.unit).toLowerCase(); return words.every(w => n.includes(w)); }).slice(0, 40);
     window._list = list;
     $('#res').innerHTML = list.map((f, i) => `<div class="row" onclick="pickFood(${i})"><div>${esc(f.name)}${f.mine ? ' ⭐' : ''}<div class="meta">${esc(f.unit)} · P ${f.protein} · C ${f.carbs} · F ${f.fat} · Fib ${f.fiber}</div></div><b>${f.kcal}</b></div>`).join('') || '<div class="mute">No match. Create your own below.</div>';
   };
